@@ -1,30 +1,53 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {checkDatabase} from './tqa-db-healthcheck.mjs';
-const env={VITE_SUPABASE_URL:'https://jdoypblyvhrljqiadzgq.supabase.co',VITE_SUPABASE_ANON_KEY:'synthetic-public-key'};
-test('uses a bounded read-only request and logs no returned identifiers',async()=>{
- const result=await checkDatabase(env,async(url,options)=>{
-  assert.equal(url,`${env.VITE_SUPABASE_URL}/rest/v1/horses?select=id&limit=1`);assert.equal(options.method,'GET');assert.equal(options.body,undefined);assert.equal(options.headers.apikey,env.VITE_SUPABASE_ANON_KEY);return new Response('[]',{status:200});
- });assert.match(result,/read passed/);
-});
-test('HTTP failures cannot be mistaken for a successful database read',async()=>{
- await assert.rejects(checkDatabase(env,async()=>new Response('private error details',{status:503})),/HTTP 503/);
-});
-test('unexpected anonymous row visibility fails without exposing record values',async()=>{
- await assert.rejects(checkDatabase(env,async()=>new Response('[{"id":"private-id-never-log"}]',{status:200})),error=>!error.message.includes('private-id-never-log')&&error.message.includes('anonymous row'));
-});
-test('rejects another project before transmitting the existing key',async()=>{
- let sent=false;await assert.rejects(checkDatabase({...env,VITE_SUPABASE_URL:'https://example.com'},async()=>{sent=true;}),/Configure/);assert.equal(sent,false);
+import { checkDatabase } from './tqa-db-healthcheck.mjs';
+
+const env = {
+  VITE_SUPABASE_URL: 'https://jdoypblyvhrljqiadzgq.supabase.co',
+  VITE_SUPABASE_ANON_KEY: 'synthetic-public-key',
+};
+
+test('requires a successful bounded GET of the dedicated synthetic row', async () => {
+  const result = await checkDatabase(env, async (url, options) => {
+    assert.equal(url, `${env.VITE_SUPABASE_URL}/rest/v1/tqa_healthcheck_probe?select=probe&limit=1`);
+    assert.equal(options.method, 'GET');
+    assert.equal(options.body, undefined);
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.headers['Cache-Control'], 'no-cache');
+    assert.equal(options.headers.apikey, env.VITE_SUPABASE_ANON_KEY);
+    assert.ok(options.signal instanceof AbortSignal);
+    return Response.json([{ probe: 'tqa-ok-v1' }]);
+  });
+  assert.match(result, /read the synthetic row/);
 });
 
-test('recognizes only the facility schema exact PostgreSQL anonymous denial',async()=>{
- for (const status of [401,403]) {
-  const result=await checkDatabase(env,async()=>Response.json({code:'42501',message:'permission denied for table horses'},{status}));
-  assert.match(result,/access is denied/);
- }
+test('denials and provider errors never pass, and their bodies are not logged', async () => {
+  for (const status of [401, 403, 404, 503, 526]) {
+    await assert.rejects(checkDatabase(env, async () =>
+      Response.json({ code: '42501', message: 'private error details' }, { status })),
+    error => error.message.endsWith(`HTTP ${status}).`) && !error.message.includes('private'));
+  }
 });
-test('does not treat invalid keys, unrelated denials or provider errors as healthy',async()=>{
- for (const [status,body] of [[401,{message:'Invalid API key'}],[403,{code:'42501',message:'permission denied for schema public'}],[503,{code:'42501',message:'permission denied for table horses'}]]) {
-  await assert.rejects(checkDatabase(env,async()=>Response.json(body,{status})),/HTTP/);
- }
+
+test('empty, different and unexpected results never pass or disclose values', async () => {
+  for (const value of [null, [], [null], [{ id: 'private-id' }], [{ probe: 'other' }],
+    [{ probe: 'tqa-ok-v1', id: 'private-id' }], [{ probe: 'tqa-ok-v1' }, { probe: 'tqa-ok-v1' }]]) {
+    await assert.rejects(checkDatabase(env, async () => Response.json(value)),
+      error => error.message.includes('expected synthetic row') && !error.message.includes('private-id'));
+  }
+});
+
+test('invalid JSON fails without printing response text', async () => {
+  await assert.rejects(checkDatabase(env, async () => new Response('private payload')), /invalid JSON/);
+});
+
+test('wrong project or missing key fail before making a request', async () => {
+  for (const settings of [
+    { ...env, VITE_SUPABASE_URL: 'https://example.com' },
+    { ...env, VITE_SUPABASE_ANON_KEY: '' },
+  ]) {
+    let sent = false;
+    await assert.rejects(checkDatabase(settings, async () => { sent = true; }), /Configure/);
+    assert.equal(sent, false);
+  }
 });

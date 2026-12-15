@@ -21,6 +21,7 @@ const formatScore = (score: number) => score > 0 ? `+${score}` : String(score).r
 interface Props {
   draft: RideDraft;
   horseName: string;
+  phaseName: string;
   questions: Question[];
   open: boolean;
   disabled: boolean;
@@ -44,7 +45,7 @@ interface TurnResources {
   binding?: { context: string; result: Promise<TurnBinding> };
 }
 
-export default function RideAlongPanel({ draft, horseName, questions, open, disabled, returnFocus, onReview, onBusy, onRecord, onStartTemperament, microphone }: Props) {
+export default function RideAlongPanel({ draft, horseName, phaseName, questions: sheetQuestions, open, disabled, returnFocus, onReview, onBusy, onRecord, onStartTemperament, microphone }: Props) {
   const [stage, setStage] = useState<Stage>("idle");
   const [listening, setListening] = useState(false);
   const [pendingScore, setPendingScore] = useState<VoiceScore>();
@@ -61,6 +62,7 @@ export default function RideAlongPanel({ draft, horseName, questions, open, disa
   const busyCallback = useRef(onBusy);
   busyCallback.current = onBusy;
 
+  const questions = sheetQuestions.filter(q => q.phase_id === draft.phase_id && q.facility_id === draft.facility_id);
   const sequence = draft.guided_question_ids ?? questions.filter(q => q.axis === "foundation")
     .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id)).map(q => q.id);
   const question = questions.find(q => q.id === sequence[draft.guided_cursor]);
@@ -417,7 +419,7 @@ export default function RideAlongPanel({ draft, horseName, questions, open, disa
         <aside className="ride-chat-rail" aria-label="Ride progress">
           <p className="ride-chat-eyebrow">Training ride</p>
           <h2>{horseName}</h2>
-          <p>Foundation · Phase 1</p>
+          <p>Foundation · {phaseName}</p>
           <div className="ride-chat-progress">
             <div><span>{progressLabel}</span><b>{draft.guided_cursor} of {sequence.length} scored</b></div>
             <div className="ride-chat-progress-track" role="progressbar" aria-label={`${progressLabel} scored`}
@@ -446,7 +448,7 @@ export default function RideAlongPanel({ draft, horseName, questions, open, disa
               <ChatAvatar large />
               <div>
                 <h2 ref={headingRef} id={titleId} tabIndex={-1}>Ride-along scorer</h2>
-                <p>{horseName} · Foundation Phase 1</p>
+                <p>{horseName} · Foundation {phaseName}</p>
               </div>
             </div>
             <div className="ride-chat-header-actions">

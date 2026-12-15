@@ -8,6 +8,7 @@ psql "$DB" -v ON_ERROR_STOP=1 -f supabase/ride_drafts.sql
 psql "$DB" -v ON_ERROR_STOP=1 -f supabase/guided_voice.sql
 psql "$DB" -v ON_ERROR_STOP=1 -f supabase/ride_prompt_readback.sql
 psql "$DB" -v ON_ERROR_STOP=1 -f supabase/guided_temperament.sql
+psql "$DB" -v ON_ERROR_STOP=1 -f supabase/guided_phase_4.sql
 psql "$DB" -v ON_ERROR_STOP=1 -f supabase/facility_transition.sql
 psql "$DB" -v ON_ERROR_STOP=1 -f supabase/platform_access_status.sql
 psql "$DB" -v ON_ERROR_STOP=1 -f supabase/platform_facility_controls.sql

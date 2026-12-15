@@ -31,8 +31,8 @@ function dependencies(overrides?: Partial<Dependencies>) {
 }
 
 describe("speak-ride-prompt", () => {
-  it("maps all canonical Phase 1 questions to speech, without repeating the score range", () => {
-    const labels = QUESTIONS.filter(question => question.phase_code === "phase_1");
+  it.each(["phase_1", "phase_4"])("maps every %s question to speech without repeating the score range", phase => {
+    const labels = QUESTIONS.filter(question => question.phase_code === phase);
     expect(labels).toHaveLength(14);
     for (const label of labels) {
       const prompt = rideQuestionPrompt(label.text);

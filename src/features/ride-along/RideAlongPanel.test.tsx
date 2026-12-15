@@ -72,7 +72,7 @@ function mount(overrides: Partial<PanelProps> = {}) {
   const onRecord = vi.fn<PanelProps["onRecord"]>().mockResolvedValue(undefined);
   const onStartTemperament = vi.fn<PanelProps["onStartTemperament"]>().mockResolvedValue(undefined);
   const props: PanelProps = {
-    draft, questions: [first, second], horseName: "Synthetic horse", open: true, disabled: false,
+    draft, questions: [first, second], horseName: "Synthetic horse", phaseName: "Phase 1", open: true, disabled: false,
     returnFocus: { current: null }, onReview: vi.fn(), onBusy: vi.fn(), onRecord, onStartTemperament, ...overrides,
   };
   const view = render(<CallPanel {...props} />);
@@ -224,9 +224,12 @@ it("records a tapped score once and advances only when the durable draft changes
   expect(log().queryByText(/from −3 to \+3/)).not.toBeInTheDocument();
 });
 
-it("binds before listening and records a clear voice response on its bound turn without confirmation", async () => {
+it.each([
+  ["Phase 1", first.text],
+  ["Phase 4", "Review: Groundwork & Phase 1 — TQA Sale Horse Warm Up, or Ranch Horse Reality"],
+])("%s binds before listening and records a clear voice response on its bound turn", async (phaseName, text) => {
   vi.mocked(interpretTurn).mockResolvedValue({ transcript: "minus two", score: -2 });
-  const { onRecord } = mount();
+  const { onRecord } = mount({ phaseName, questions: [{ ...first, text }, second] });
   await record();
   await waitFor(() => expect(onRecord).toHaveBeenCalledWith(expect.objectContaining({
     questionId: first.id, score: -2, binding: expect.objectContaining({ turn_id: "utterance-1" }),

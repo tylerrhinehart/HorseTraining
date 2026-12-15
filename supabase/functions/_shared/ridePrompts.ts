@@ -1,4 +1,4 @@
-// Exact canonical Foundation Phase 1 labels. Keep any custom or historical
+// Exact canonical labels from the supported Foundation sheets. Keep any custom or historical
 // rubric wording in the app instead of sending it to a speech provider.
 const questionPrompts = new Map([
   ["Good to Catch (Review Groundwork)", "How did your horse do when you went to catch them?"],
@@ -9,6 +9,14 @@ const questionPrompts = new Map([
   ["Doubling Walking, Trotting and Loping (revelation w/in 3 steps from initial cue)", "How did your horse do doubling at the walk, trot, and lope within three steps of the initial cue?"],
   ["Move Out Soft In a Lope", "How softly did your horse move out in a lope?"],
   ["Stage 2 w/ Willing Submission (standing)", "How was your horse’s Stage 2 with willing submission while standing?"],
+  ["Review: Groundwork & Phase 1 — TQA Sale Horse Warm Up, or Ranch Horse Reality", "How did your horse do on the Groundwork and Phase 1 review using the TQA Sale Horse Warm Up or Ranch Horse Reality?"],
+  ["Horizontal Direction (standing, walking, trotting, loping)", "How was your horse’s horizontal direction while standing, walking, trotting, and loping?"],
+  ["Stage 2 w/ Willing Submission (standing, walking, trotting, loping)", "How was your horse’s Stage 2 with willing submission while standing, walking, trotting, and loping?"],
+  ["Stage 3 w/ Willing Submission (not using fence)", "How was your horse’s Stage 3 with willing submission without using the fence?"],
+  ["Stage 4 w/ Willing Submission (HD into Stage 4, inside leg/outside leg)", "How was your horse’s horizontal direction into Stage 4 with willing submission, using the inside and outside leg?"],
+  ["Roll Backs on Fence (whatever speed you can do it correct)", "How did your horse do on rollbacks on the fence at a speed where you could do them correctly?"],
+  ["Vertical Direction (walk, slow & extended trot)", "How was your horse’s vertical direction at the walk, slow trot, and extended trot?"],
+  ["Drag & Rope Dummy (show 4 stages w/ WS & VD) — track and rope cow if available", "How did your horse do dragging and roping the dummy, showing the four stages with willing submission and vertical direction, and tracking and roping a cow if available?"],
   ["Self-preservation (fight or flight)", "How strong was your horse’s fight-or-flight response?"],
   ["Confidence", "How confident was your horse?"],
   ["Energy (motivation and determination)", "How was your horse’s energy and motivation?"],

@@ -1,3 +1,4 @@
+import { PHASE_4_SCORES } from "../../supabase/functions/_shared/rideAnswer";
 import { TQA_SCORES } from "../supabase/types";
 import { FIVE_SCALE_VALUES } from "../content/programs";
 import type { RatingScaleKind } from "../supabase/types";
@@ -12,6 +13,7 @@ interface Props {
   highLabel?: string;
   /** "tqa" = −3…+3 (default), "five" = 1…5 (performance score sheets). */
   scale?: RatingScaleKind;
+  halfPoints?: boolean;
   density?: "compact" | "default" | "cozy";
   /** kept for back-compat with `size` callers */
   size?: "sm" | "md";
@@ -39,13 +41,14 @@ export default function RatingInput({
   lowLabel,
   highLabel,
   scale = "tqa",
+  halfPoints = false,
   density,
   size,
 }: Props) {
   const resolvedDensity =
     density ?? (size === "sm" ? "compact" : "default");
   const values: readonly number[] =
-    scale === "five" ? FIVE_SCALE_VALUES : TQA_SCORES;
+    scale === "five" ? FIVE_SCALE_VALUES : halfPoints ? PHASE_4_SCORES : TQA_SCORES;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4, width: "100%" }}>
       {(lowLabel || highLabel) && (
@@ -67,7 +70,7 @@ export default function RatingInput({
         role="group"
         aria-label={label ?? name ?? (scale === "five" ? "Rate 1 to 5" : "Rate -3 to +3")}
         className={`rating rating--dots ${resolvedDensity}`}
-        style={{ justifyContent: "space-between" }}
+        style={{ justifyContent: "space-between", flexWrap: halfPoints ? "wrap" : undefined }}
       >
         {values.map((score) => {
           const selected = value === score;

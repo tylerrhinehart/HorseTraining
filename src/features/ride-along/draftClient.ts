@@ -1,3 +1,4 @@
+import { isPhase4Score } from "../../../supabase/functions/_shared/rideAnswer";
 import { choiceScores, type TurnBinding, type VoiceScore } from "./voiceCommand";
 import { captureFacilityScope } from "../../supabase/facilityScope";
 import type { SessionInput } from "../../supabase/queries";
@@ -77,8 +78,8 @@ export async function bindTurn(d: RideDraft, question: string, turn: string): Pr
   if (error || !data || Object.entries(expected).some(([k,v]) => data[k] !== v)) throw new Error("Couldn't bind this question. Reload the saved draft.");
   return expected;
 }
-export const confirmGuidedScore = (d: RideDraft, proposal: VoiceScore, input: SessionInput) =>
-  rpc("confirm_guided_score", {
+export const confirmGuidedScore = (d: RideDraft, proposal: VoiceScore, input: SessionInput, phase4 = false) =>
+  rpc(phase4 ? "record_phase_4_answer" : "confirm_guided_score", {
     p_draft_id: d.id, p_expected_version: proposal.binding.version, p_turn_id: proposal.binding.turn_id,
     p_question_id: proposal.questionId, p_score: proposal.score,
     p_notes: input.notes ?? null, p_stage_notes: d.stage_notes ?? {},
@@ -97,11 +98,17 @@ async function requestTurn(binding: Omit<TurnBinding, "question_id"> | TurnBindi
   return data;
 }
 
-export async function interpretTurn(binding: TurnBinding, answer: string | Blob, signal: AbortSignal) {
+export async function interpretTurn(binding: TurnBinding, answer: string | Blob, signal: AbortSignal, phase4 = false):
+  Promise<{ transcript: string; score: number | null; skipped?: boolean }> {
   const body = new FormData();
   if (typeof answer === "string") body.set("answer", answer);
-  else body.set("audio", answer, "turn");
+  else body.set(phase4 ? "phase4_audio" : "audio", answer, "turn");
   const data = await requestTurn(binding, body, signal);
+  if (phase4 && typeof answer !== "string") {
+    if (typeof data.skipped !== "boolean" || (data.skipped && data.score !== null) ||
+        (data.score !== null && !isPhase4Score(data.score))) throw new Error("The answer was unavailable.");
+    return { transcript: data.transcript, score: data.score, skipped: data.skipped };
+  }
   if (typeof data.choice !== "string" || !(data.choice === "needs_clarification" || Object.hasOwn(choiceScores, data.choice)))
     throw new Error("The score was unavailable.");
   return { transcript: data.transcript as string, score: data.choice === "needs_clarification" ? null : choiceScores[data.choice] };

@@ -206,6 +206,19 @@ it.each(["two or three", "negative", "4", "2.5", "+2?", "3" + " ".repeat(200) + 
   },
 );
 
+it("records a spoken Phase 4 skip only after the bound turn and resumes at the next question", async () => {
+  vi.mocked(interpretTurn).mockResolvedValue({ transcript: "Skip this question", score: null, skipped: true });
+  const { props, rerender, onRecord } = mount({ phase4: true, phaseName: "Phase 4" });
+  await record();
+  await waitFor(() => expect(onRecord).toHaveBeenCalledWith(expect.objectContaining({ questionId: first.id, score: null }), "utterance-1"));
+  expect(interpretTurn).toHaveBeenCalledWith(expect.objectContaining({ question_id: first.id }), expect.any(Blob),
+    expect.any(AbortSignal), true);
+  expect(screen.getByText("Question 1 of 2")).toBeVisible();
+  rerender(<CallPanel {...props} draft={{ ...draft, version: 2, guided_cursor: 1 }} />);
+  expect(screen.getByText("Question 2 of 2")).toBeVisible();
+  expect(log().getByText("Skipped")).toBeVisible();
+});
+
 it("records a tapped score once and advances only when the durable draft changes", async () => {
   const { rerender, props, onRecord } = mount();
   const button = screen.getByRole("button", { name: "Record minus three" });

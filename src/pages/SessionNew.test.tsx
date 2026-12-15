@@ -267,7 +267,7 @@ it("opens Phase 4 from the voice shortcut and restores the saved question and sc
   expect(screen.getByLabelText("Ride notes")).toHaveValue("Saved Phase 4 notes");
 });
 
-it("scores the selected Phase 4 sheet with the existing signed scores and finalizes from review", async () => {
+it("scores half-points, distinguishes skips from zero, and finalizes Phase 4 from review", async () => {
   fixtures.currentPhase = "one";
   const foundation = phaseFourQuestions.filter(q => q.axis === "foundation");
   fixtures.confirm.mockImplementation(async (draft: RideDraft, _proposal, input) => ({
@@ -284,22 +284,26 @@ it("scores the selected Phase 4 sheet with the existing signed scores and finali
   expect(await screen.findByText("Question 1 of 8")).toBeVisible();
   expect(fixtures.open).toHaveBeenCalledWith("facility", "horse", "four", expect.any(String));
 
-  fireEvent.click(screen.getByRole("button", { name: "Record minus two" }));
+  fireEvent.click(screen.getByRole("button", { name: "Record −2.5" }));
   expect(await screen.findByText("Question 2 of 8")).toBeVisible();
   const input = screen.getByRole("textbox", { name: "Type a message" });
-  fireEvent.change(input, { target: { value: "1.5" } });
+  fireEvent.change(input, { target: { value: "1.25" } });
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
   expect(fixtures.confirm).toHaveBeenCalledTimes(1);
-  fireEvent.change(input, { target: { value: "+1" } });
+  fireEvent.change(input, { target: { value: "+1.5" } });
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
   expect(await screen.findByText("Question 3 of 8")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Skip question" }));
+  expect(await screen.findByText("Question 4 of 8")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Record zero" }));
+  expect(await screen.findByText("Question 5 of 8")).toBeVisible();
   expect(fixtures.confirm.mock.calls.map(([, proposal]) => [proposal.questionId, proposal.score]))
-    .toEqual([[foundation[0].id, -2], [foundation[1].id, 1]]);
+    .toEqual([[foundation[0].id, -2.5], [foundation[1].id, 1.5], [foundation[2].id, null], [foundation[3].id, 0]]);
 
   fireEvent.click(screen.getByRole("button", { name: "Review ride" }));
   expect(fixtures.finalize).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Save ride" }));
   await waitFor(() => expect(fixtures.finalize).toHaveBeenCalledWith(
-    expect.objectContaining({ phase_id: "four", version: 4 }), expect.any(String), "finalize",
+    expect.objectContaining({ phase_id: "four", version: 6, ratings: expect.arrayContaining([expect.objectContaining({ question_id: foundation[3].id, score: 0 })]) }), expect.any(String), "finalize",
   ));
 });

@@ -78,6 +78,9 @@ declare
   other_q uuid;
   turn uuid;
   version bigint;
+  score numeric;
+  ratings jsonb;
+  manual public.sessions;
   i int;
 begin
   select id into phase from public.phases where facility_id=facility and program='foundation' and code='phase_4';
@@ -127,15 +130,35 @@ begin
     if not public.authorize_guided_turn((d->>'id')::uuid,version,q,turn,false) then raise exception 'Phase 4 turn unavailable'; end if;
     if i=1 then
       begin
-        perform public.confirm_guided_score((d->>'id')::uuid,version,turn,q,1::smallint,null,'{}',
-          jsonb_build_array(jsonb_build_object('question_id',q,'score',1),jsonb_build_object('question_id',foundation_ids[2],'score',1.5)),
-          null,null,null,'[]');
-        raise exception 'Phase 4 accepted a fractional rating';
+        perform public.record_phase_4_answer((d->>'id')::uuid,version,turn,q,1.25,null,'{}',
+          jsonb_build_array(jsonb_build_object('question_id',q,'score',1.25)),null,null,null,'[]');
+        raise exception 'Phase 4 accepted an off-step rating';
+      exception when invalid_parameter_value then null;
+      end;
+      begin
+        perform public.record_phase_4_answer((d->>'id')::uuid,version,turn,q,null,null,'{}',
+          jsonb_build_array(jsonb_build_object('question_id',q,'score',0)),null,null,null,'[]');
+        raise exception 'Skip wrote an explicit zero';
       exception when invalid_parameter_value then null;
       end;
     end if;
-    d := public.confirm_guided_score((d->>'id')::uuid,version,turn,q,1::smallint,null,'{}',
-      (d->'ratings')||jsonb_build_array(jsonb_build_object('question_id',q,'score',1)),null,'Trainer',null,'[]');
+    score := case when i in (1,2,8,14) then null when i=3 then 0 when i=9 then -2.5 else 1.5 end;
+    ratings := d->'ratings';
+    if score is not null then ratings := ratings||jsonb_build_array(jsonb_build_object('question_id',q,'score',score)); end if;
+    d := public.record_phase_4_answer((d->>'id')::uuid,version,turn,q,score,null,'{}',ratings,null,'Trainer',null,'[]');
+    if (d->>'guided_cursor')::int<>i or d->'ratings' is distinct from ratings then
+      raise exception 'Phase 4 score or skip did not advance atomically';
+    end if;
+    if i=1 then
+      if public.record_phase_4_answer((d->>'id')::uuid,version,turn,q,null,null,'{}',ratings,null,'Trainer',null,'[]') is distinct from d then
+        raise exception 'Skip retry changed the saved draft';
+      end if;
+      begin
+        perform public.authorize_guided_turn((d->>'id')::uuid,version,q,turn,false);
+        raise exception 'A late voice response was accepted following a skip';
+      exception when serialization_failure then null;
+      end;
+    end if;
     if i=1 then
       reopened := public.create_ride_draft(facility,horse,phase,gen_random_uuid());
       if reopened<>d or reopened->'guided_question_ids'<>to_jsonb(foundation_ids) or reopened->>'guided_cursor'<>'1' then
@@ -145,10 +168,32 @@ begin
   end loop;
   if exists(select 1 from public.sessions where horse_id=horse and phase_id=phase) then raise exception 'Phase 4 finalized before review'; end if;
   d := public.finalize_ride_draft((d->>'id')::uuid,(d->>'version')::bigint,gen_random_uuid());
-  if (select count(*) from public.ratings where session_id=(d->>'session_id')::uuid)<>14
+  if (select count(*) from public.ratings where session_id=(d->>'session_id')::uuid)<>10
     or not exists(select 1 from public.sessions where id=(d->>'session_id')::uuid and horse_id=horse and phase_id=phase) then
     raise exception 'Phase 4 final ride or ratings missing';
   end if;
+  if not exists(select 1 from public.ratings r where r.session_id=(d->>'session_id')::uuid and r.question_id=foundation_ids[3] and r.score=0)
+    or not exists(select 1 from public.ratings r where r.session_id=(d->>'session_id')::uuid and r.question_id=foundation_ids[4] and r.score=1.5)
+    or not exists(select 1 from public.ratings r where r.session_id=(d->>'session_id')::uuid and r.question_id=temperament_ids[1] and r.score=-2.5) then
+    raise exception 'Saved Phase 4 results lost an exact score or zero';
+  end if;
+  manual := public.create_session_with_ratings(horse,phase,now(),'Manual half-point regression',null,null,'[]',
+    jsonb_build_array(jsonb_build_object('question_id',foundation_ids[1],'axis','foundation','question_text_snapshot','Test','score',2.5)));
+  if (select r.score from public.ratings r where r.session_id=manual.id) is distinct from 2.5 then
+    raise exception 'Manual create changed a half-point rating';
+  end if;
+  perform public.update_ride_record(manual.id,manual.updated_at,phase,now(),null,null,null,'[]',
+    jsonb_build_array(jsonb_build_object('question_id',temperament_ids[1],'axis','temperament','question_text_snapshot','Test','score',-0.5)));
+  if (select r.score from public.ratings r where r.session_id=manual.id) is distinct from -0.5 then
+    raise exception 'Manual edit changed a half-point rating';
+  end if;
+  begin
+    perform public.create_session_with_ratings(horse,(select v from guided_ids where k='phase'),now(),null,null,null,'[]',
+      jsonb_build_array(jsonb_build_object('question_id',other_q,'axis','foundation','question_text_snapshot','Test','score',1.5)));
+    raise exception 'Phase 1 accepted a fractional rating';
+  exception when raise_exception then
+    if sqlerrm<>'Rating facility, phase, axis or scale mismatch' then raise; end if;
+  end;
   if public.create_ride_draft(facility,horse,(select v from guided_ids where k='phase'),gen_random_uuid()) is distinct from phase1_draft then
     raise exception 'Phase 4 changed the active Phase 1 draft';
   end if;
@@ -163,4 +208,4 @@ do $$ begin
 end $$;
 reset role;
 rollback;
-select 'PASS: Phase 1 and Phase 4 guided binding, stale/late turns, atomic score/cursor, exact/historical retries, resume, full sequencing, explicit final save and trainer isolation' as result;
+select 'PASS: Phase 1 and Phase 4 guided binding, stale/late turns, atomic score/cursor, exact/historical retries, resume, exact Phase 4 scores, skips, manual edits, explicit final save and trainer isolation' as result;

@@ -47,7 +47,7 @@ export default function PhaseScoreSheet({
   const referenceVideo = phaseReferenceVideo(phaseCode);
   return (
     <div className="space-y-4">
-      <ScoreLegend scale={scale} />
+      <ScoreLegend scale={scale} halfPoints={phaseCode === "phase_4"} />
       <div className="grid gap-4 lg:grid-cols-2">
         <Column
           title="Foundation / Task Completion"
@@ -57,6 +57,7 @@ export default function PhaseScoreSheet({
           onScore={onScore}
           onComment={onComment}
           scale={scale}
+          halfPoints={scale === "tqa" && phaseCode === "phase_4"}
           readOnly={readOnly}
         />
         <Column
@@ -66,6 +67,7 @@ export default function PhaseScoreSheet({
           onScore={onScore}
           onComment={onComment}
           scale={scale}
+          halfPoints={scale === "tqa" && phaseCode === "phase_4"}
           readOnly={readOnly}
         />
       </div>
@@ -73,7 +75,7 @@ export default function PhaseScoreSheet({
   );
 }
 
-function ScoreLegend({ scale }: { scale: RatingScaleKind }) {
+function ScoreLegend({ scale, halfPoints }: { scale: RatingScaleKind; halfPoints: boolean }) {
   if (scale === "five") {
     return (
       <details className="card" style={{ fontSize: 12 }}>
@@ -115,7 +117,7 @@ function ScoreLegend({ scale }: { scale: RatingScaleKind }) {
           fontFamily: "var(--font-display)",
         }}
       >
-        Score legend
+        {halfPoints ? "Score legend (half-point steps)" : "Score legend"}
       </summary>
       <ul
         style={{
@@ -194,6 +196,7 @@ interface ColumnProps {
   onScore: (questionId: string, score: number) => void;
   onComment: (questionId: string, comment: string) => void;
   scale: RatingScaleKind;
+  halfPoints: boolean;
   readOnly: boolean;
 }
 
@@ -205,6 +208,7 @@ function Column({
   onScore,
   onComment,
   scale,
+  halfPoints,
   readOnly,
 }: ColumnProps) {
   return (
@@ -233,6 +237,7 @@ function Column({
             onScore={onScore}
             onComment={onComment}
             scale={scale}
+            halfPoints={halfPoints}
             readOnly={readOnly}
           />
         );
@@ -249,6 +254,7 @@ interface QuestionRowProps {
   onScore: (questionId: string, score: number) => void;
   onComment: (questionId: string, comment: string) => void;
   scale: RatingScaleKind;
+  halfPoints: boolean;
   readOnly: boolean;
 }
 
@@ -260,6 +266,7 @@ function QuestionRow({
   onScore,
   onComment,
   scale,
+  halfPoints,
   readOnly,
 }: QuestionRowProps) {
   const [helpOpen, setHelpOpen] = useState(false);
@@ -344,6 +351,7 @@ function QuestionRow({
           lowLabel={q.low_label}
           highLabel={q.high_label}
           scale={scale}
+          halfPoints={halfPoints}
         />
       </div>
 

@@ -1,3 +1,4 @@
+import { isPhase4Score } from "../../supabase/functions/_shared/rideAnswer";
 import useUnsavedChanges from "../hooks/useUnsavedChanges";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, Link } from "react-router-dom";
@@ -317,16 +318,19 @@ export default function SessionNew() {
   async function recordVoiceScore(proposal: VoiceScore, request: string) {
     const question = questions.data?.find(q => q.id === proposal.questionId && q.phase_id === phaseId && q.facility_id === facility?.id &&
       (q.axis === "foundation" || q.axis === "temperament"));
-    if (!voiceDraft || !voiceEligible || !question || !Number.isInteger(proposal.score) || Math.abs(proposal.score) > 3)
+    const phase4 = currentPhase?.code === "phase_4";
+    const validScore = phase4 ? proposal.score === null || isPhase4Score(proposal.score) :
+      proposal.score !== null && Number.isInteger(proposal.score) && Math.abs(proposal.score) <= 3;
+    if (!voiceDraft || !voiceEligible || !question || !validScore)
       throw new Error("This score no longer matches the ride sheet.");
-    const next = { ...drafts, [question.id]: { ...drafts[question.id], score: proposal.score } };
+    const next = { ...drafts, [question.id]: { ...drafts[question.id], score: proposal.score ?? undefined } };
     const key = "voice:" + request;
     if (proposal.binding.draft_id !== voiceDraft.id || proposal.binding.question_id !== question.id || proposal.binding.version !== voiceDraft.version)
       throw new Error("The active question changed. Reload the saved draft.");
     const operation = pending.current?.key === key ? pending.current : { key, request, input: payload(next) };
     if (pending.current && pending.current.key !== key) throw new Error("Resolve the pending save first.");
     pending.current = operation;
-    const saved = await draftAction(() => confirmGuidedScore(voiceDraft, proposal, operation.input!));
+    const saved = await draftAction(() => confirmGuidedScore(voiceDraft, proposal, operation.input!, phase4));
     pending.current = undefined;
     restore(saved);
   }
@@ -514,7 +518,7 @@ export default function SessionNew() {
             onClick={() => { microphone.start(); setChatOpen(true); }}>
             {canOfferTemperament(voiceDraft, questions.data ?? []) ? "Return to score Temperament" : "Back to conversation"}
           </button>
-          <RideAlongPanel key={`${voiceDraft.id}:${voicePanelRevision}`} draft={voiceDraft} horseName={horse.data.name} phaseName={currentPhase.name}
+          <RideAlongPanel key={`${voiceDraft.id}:${voicePanelRevision}`} draft={voiceDraft} horseName={horse.data.name} phaseName={currentPhase.name} phase4={currentPhase.code === "phase_4"}
             questions={questions.data ?? []} open={chatOpen && !navigationBlocked} microphone={microphone}
             disabled={draftOperation || saving || !hasVoiceQuestions || !!questions.error}
             returnFocus={reviewHeading} onReview={() => setChatOpen(false)} onBusy={setVoiceBusy} onRecord={recordVoiceScore}

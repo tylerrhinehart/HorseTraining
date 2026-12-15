@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Question, SessionWithRatings, TqaScore } from "../supabase/types";
+import type { Question, SessionWithRatings } from "../supabase/types";
 import {
   formatAvg,
   questionAverages,
@@ -12,7 +12,7 @@ import {
 interface RatingSpec {
   questionId: string;
   axis: "foundation" | "temperament";
-  score: TqaScore;
+  score: number;
 }
 
 const mkSession = (
@@ -44,6 +44,21 @@ const mkSession = (
 });
 
 describe("stats", () => {
+  it("retains Phase 4 half-points and distinguishes scored zero from missing ratings in report data", () => {
+    const scored = mkSession("s1", "2026-12-15T10:00:00Z", [
+      { questionId: "f1", axis: "foundation", score: 1.5 },
+      { questionId: "t1", axis: "temperament", score: -2.5 },
+    ]);
+    const partial = mkSession("s2", "2026-12-15T11:00:00Z", [
+      { questionId: "f1", axis: "foundation", score: 0 },
+    ]);
+    const [first, second] = sessionAverages([scored, partial]);
+    expect([first.foundationAverage, first.temperamentAverage]).toEqual([1.5, -2.5]);
+    expect([second.foundationAverage, second.temperamentAverage, second.count]).toEqual([0, null, 1]);
+    expect(formatAvg(first.foundationAverage)).toBe("+1.5");
+    expect(formatAvg(first.temperamentAverage)).toBe("-2.5");
+  });
+
   it("sessionAverages computes per-axis means in chronological order", () => {
     const sessions = [
       mkSession("s2", "2025-02-01T10:00:00Z", [

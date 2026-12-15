@@ -29,4 +29,26 @@ begin
 end $$;
 
 revoke all on function public._guided_question(public.ride_drafts) from public,anon,authenticated;
+-- The Phase 4 paper sheet and prototype place Sensitivity before Energy.
+-- Apply this only when queuing Temperament. Keep already saved question sequences intact.
+create or replace function public._guided_temperament_remaining(d public.ride_drafts)
+returns uuid[] language sql stable set search_path=public,pg_temp as $$
+  select coalesce(array_agg(q.id order by
+    case
+      when p.code='phase_4' and q.position=2 and q.text='Energy (motivation and determination)' then 3
+      when p.code='phase_4' and q.position=3 and q.text='Sensitivity (response to light pressure)' then 2
+      else q.position
+    end,q.id),'{}'::uuid[])
+  from public.questions q
+  join public.phases p on p.id=q.phase_id and p.facility_id=q.facility_id
+  where q.facility_id=d.facility_id and q.phase_id=d.phase_id and q.axis='temperament'
+    and d.guided_cursor=cardinality(d.guided_question_ids) and d.guided_cursor>0
+    and not exists (
+      select 1 from public.questions prior where prior.id=any(d.guided_question_ids) and prior.axis='temperament'
+    )
+    and not exists (
+      select 1 from jsonb_array_elements(d.ratings) rating where (rating->>'question_id')::uuid=q.id
+    )
+$$;
+revoke all on function public._guided_temperament_remaining(public.ride_drafts) from public, anon, authenticated;
 commit;

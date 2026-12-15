@@ -82,7 +82,12 @@ declare
 begin
   select id into phase from public.phases where facility_id=facility and program='foundation' and code='phase_4';
   select array_agg(id order by position,id) into foundation_ids from public.questions where phase_id=phase and axis='foundation';
-  select array_agg(id order by position,id) into temperament_ids from public.questions where phase_id=phase and axis='temperament';
+  select array_agg(q.id order by rubric.ordinality) into temperament_ids
+  from unnest(array[
+    'Self-preservation (fight or flight)', 'Confidence', 'Sensitivity (response to light pressure)',
+    'Energy (motivation and determination)', 'Willingness (response to request)', 'Reaction to social separation'
+  ]) with ordinality as rubric(label,ordinality)
+  join public.questions q on q.phase_id=phase and q.axis='temperament' and q.text=rubric.label;
   if cardinality(foundation_ids)<>8 or cardinality(temperament_ids)<>6 then raise exception 'Unexpected Phase 4 rubric'; end if;
   select id into other_q from public.questions where phase_id=(select v from guided_ids where k='phase') and axis='foundation' order by position,id limit 1;
   phase1_draft := public.create_ride_draft(facility,horse,(select v from guided_ids where k='phase'),gen_random_uuid());
@@ -110,7 +115,10 @@ begin
       version := (d->>'version')::bigint;
       if not public.authorize_temperament_reply((d->>'id')::uuid,version,false) then raise exception 'Phase 4 Temperament unavailable'; end if;
       d := public.begin_guided_temperament((d->>'id')::uuid,version,gen_random_uuid());
-      if d->'guided_question_ids'<>to_jsonb(foundation_ids||temperament_ids) then raise exception 'Phase 4 Temperament order changed'; end if;
+      if d->'guided_question_ids'<>to_jsonb(foundation_ids||temperament_ids) then raise exception 'Phase 4 Temperament order must match the paper sheet'; end if;
+      if public.create_ride_draft(facility,horse,phase,gen_random_uuid()) is distinct from d then
+        raise exception 'Resuming Phase 4 lost the persisted Temperament order';
+      end if;
     end if;
     q := (foundation_ids||temperament_ids)[i];
     version := (d->>'version')::bigint;

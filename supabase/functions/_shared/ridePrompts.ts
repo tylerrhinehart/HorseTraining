@@ -13,7 +13,7 @@ const questionPrompts = new Map([
   ["Horizontal Direction (standing, walking, trotting, loping)", "How was your horse’s horizontal direction while standing, walking, trotting, and loping?"],
   ["Stage 2 w/ Willing Submission (standing, walking, trotting, loping)", "How was your horse’s Stage 2 with willing submission while standing, walking, trotting, and loping?"],
   ["Stage 3 w/ Willing Submission (not using fence)", "How was your horse’s Stage 3 with willing submission without using the fence?"],
-  ["Stage 4 w/ Willing Submission (HD into Stage 4, inside leg/outside leg)", "How was your horse’s horizontal direction into Stage 4 with willing submission, using the inside and outside leg?"],
+  ["Stage 4 w/ Willing Submission (HD into Stage 4, inside leg/outside leg)", "How was your horse’s horizontal direction into Stage 4 with willing submission without using the fence, using the inside and outside leg?"],
   ["Roll Backs on Fence (whatever speed you can do it correct)", "How did your horse do on rollbacks on the fence at a speed where you could do them correctly?"],
   ["Vertical Direction (walk, slow & extended trot)", "How was your horse’s vertical direction at the walk, slow trot, and extended trot?"],
   ["Drag & Rope Dummy (show 4 stages w/ WS & VD) — track and rope cow if available", "How did your horse do dragging and roping the dummy, showing the four stages with willing submission and vertical direction, and tracking and roping a cow if available?"],

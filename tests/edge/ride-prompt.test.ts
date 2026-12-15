@@ -41,6 +41,14 @@ describe("speak-ride-prompt", () => {
     }
   });
 
+  it("includes the Phase 4 Stage 4 no-fence criterion in guided readback", () => {
+    const stageFour = QUESTIONS.find(question =>
+      question.phase_code === "phase_4" && question.text.startsWith("Stage 4 w/ Willing Submission"),
+    );
+    expect(stageFour).toBeDefined();
+    expect(rideQuestionPrompt(stageFour!.text)).toContain("without using the fence");
+  });
+
   it("sends only the allowlisted prompt, then rechecks the draft before returning uncached MP3 bytes", async () => {
     const deps = dependencies();
     const response = await createHandler(deps)(request());

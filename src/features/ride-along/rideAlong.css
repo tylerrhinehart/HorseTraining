@@ -659,3 +659,5 @@ body:has(.ride-chat[open]) { overflow: hidden; }
     opacity: .7;
   }
 }
+
+.ride-chat-skip { margin-top: 0.6rem; }

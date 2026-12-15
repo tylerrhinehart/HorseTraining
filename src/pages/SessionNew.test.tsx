@@ -5,9 +5,15 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import SessionNew from "./SessionNew";
 import HorseDetail from "./HorseDetail";
 import Today from "./Today";
+import { QUESTIONS } from "../content/tqa-template";
+import type { RideDraft } from "../features/ride-along/draftClient";
 
 const fixtures = vi.hoisted(() => ({
   enabled: true,
+  currentPhase: "ground" as "ground" | "one" | "four",
+  confirm: vi.fn(),
+  finalize: vi.fn(),
+  save: vi.fn(),
   program: "foundation",
   open: vi.fn(),
   openMic: vi.fn(),
@@ -28,17 +34,26 @@ vi.mock("../features/ride-along/voiceCapture", () => ({ openVoiceCapture: fixtur
 vi.mock("../features/ride-along/draftClient", async importOriginal => ({
   ...await importOriginal<typeof import("../features/ride-along/draftClient")>(),
   beginGuidedTemperament: fixtures.beginTemperament,
-  closeDraft: vi.fn(), confirmGuidedScore: vi.fn(), getDraft: vi.fn(), openDraft: fixtures.open,
-  saveDraft: vi.fn(), bindTurn: fixtures.bind, interpretTurn: vi.fn(),
+  closeDraft: fixtures.finalize, confirmGuidedScore: fixtures.confirm, getDraft: vi.fn(), openDraft: fixtures.open,
+  saveDraft: fixtures.save, bindTurn: fixtures.bind, interpretTurn: vi.fn(),
 }));
 const phases = [
   { id: "ground", program: "foundation", code: "groundwork", name: "Groundwork", scale: "tqa", position: 0 },
   { id: "one", program: "foundation", code: "phase_1", name: "Phase 1", scale: "tqa", position: 1 },
+  { id: "four", program: "foundation", code: "phase_4", name: "Phase 4", scale: "tqa", position: 4 },
   { id: "sale", program: "sale_horse", code: "performance_warmup", name: "Warm-up", scale: "five", position: 0 },
 ];
 const foundationHorse = {
   id: "horse", name: "Synthetic mare", owner_name: "Trainer", status: "in_training",
   current_phase_id: "ground", training_type: "foundation", program_meta: {},
+};
+const phaseFourQuestions = QUESTIONS.filter(q => q.phase_code === "phase_4").map(q => ({
+  ...q, id: `four-${q.axis}-${q.position}`, facility_id: "facility", phase_id: "four",
+}));
+const foundationHorses = {
+  ground: foundationHorse,
+  one: { ...foundationHorse, current_phase_id: "one" },
+  four: { ...foundationHorse, current_phase_id: "four" },
 };
 const saleHorse = { ...foundationHorse, current_phase_id: "sale", training_type: "sale_horse" };
 const saleHorseWithOwnId = { ...saleHorse, id: "sale-horse", name: "Synthetic sale horse" };
@@ -56,13 +71,14 @@ vi.mock("../supabase/useQuery", () => ({
     }
     let data;
     let error: Error | null = null;
-    if (key?.[0] === "horse") data = fixtures.program === "foundation" ? foundationHorse : saleHorse;
+    if (key?.[0] === "horse") data = fixtures.program === "foundation" ? foundationHorses[fixtures.currentPhase] : saleHorse;
     if (key?.[0] === "horses") data = [foundationHorse, saleHorseWithOwnId];
     if (key?.[0] === "phases") data = phases;
     if (key?.[0] === "sessions") data = rides;
     if (key?.[0] === "questions") {
       error = key[1] === "one" ? fixtures.queryError : null;
-      if (!error) data = [{ id: key[1] + "-q", facility_id: "facility", phase_id: key[1], axis: "foundation",
+      if (key[1] === "four") data = phaseFourQuestions;
+      else if (!error) data = [{ id: key[1] + "-q", facility_id: "facility", phase_id: key[1], axis: "foundation",
         position: 0, text: "Foundation question", low_label: "Low", high_label: "High" }, ...(fixtures.withTemperament ? [{
         id: key[1] + "-temperament", facility_id: "facility", phase_id: key[1], axis: "temperament",
         position: 0, text: "Confidence", low_label: "Low", high_label: "High",
@@ -75,6 +91,7 @@ vi.mock("../supabase/useQuery", () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   fixtures.enabled = true;
+  fixtures.currentPhase = "ground";
   fixtures.program = "foundation";
   fixtures.queryError = null;
   fixtures.loadingQuery = null;
@@ -86,11 +103,11 @@ beforeEach(() => {
   fixtures.beginTemperament.mockImplementation(async draft => ({
     ...draft, version: draft.version + 1, guided_question_ids: [...draft.guided_question_ids, "one-temperament"],
   }));
-  fixtures.open.mockResolvedValue({
-    id: "draft", facility_id: "facility", horse_id: "horse", phase_id: "one", status: "draft",
+  fixtures.open.mockImplementation(async (_facility, _horse, phase) => ({
+    id: "draft", facility_id: "facility", horse_id: "horse", phase_id: phase, status: "draft",
     occurred_at: new Date().toISOString(), notes: "", rider: "", ratings: [], version: 1,
     guided_cursor: 0, guided_question_ids: null,
-  });
+  }));
 });
 afterEach(cleanup);
 const root = "/horses/horse";
@@ -229,4 +246,64 @@ it("opens scoring in a dialog and lets the trainer return to review and back", a
   fireEvent.click(screen.getByRole("button", { name: "Back to conversation" }));
   expect(await screen.findByRole("dialog", { name: "Ride-along scorer" })).toBeVisible();
   expect(fixtures.open).toHaveBeenCalledTimes(1);
+});
+
+it("opens Phase 4 from the voice shortcut and restores the saved question and score", async () => {
+  fixtures.currentPhase = "four";
+  const foundation = phaseFourQuestions.filter(q => q.axis === "foundation");
+  fixtures.open.mockResolvedValueOnce({
+    id: "four-draft", facility_id: "facility", horse_id: "horse", phase_id: "four", status: "draft",
+    occurred_at: new Date().toISOString(), notes: "Saved Phase 4 notes", rider: "",
+    version: 2, guided_cursor: 1, guided_question_ids: foundation.map(q => q.id),
+    ratings: [{ question_id: foundation[0].id, score: 2 }],
+  });
+  mount(root + "/sessions/new?mode=voice");
+
+  expect(await screen.findByRole("heading", { name: /horizontal direction while standing, walking/ })).toBeVisible();
+  expect(screen.getByText("Synthetic mare · Foundation Phase 4")).toBeVisible();
+  expect(screen.getByText("Question 2 of 8")).toBeVisible();
+  expect(fixtures.open).toHaveBeenCalledWith("facility", "horse", "four", expect.any(String));
+  fireEvent.click(screen.getByRole("button", { name: "Review ride" }));
+  expect(screen.getByLabelText("Ride notes")).toHaveValue("Saved Phase 4 notes");
+});
+
+it("scores half-points, distinguishes skips from zero, and finalizes Phase 4 from review", async () => {
+  fixtures.currentPhase = "one";
+  const foundation = phaseFourQuestions.filter(q => q.axis === "foundation");
+  fixtures.confirm.mockImplementation(async (draft: RideDraft, _proposal, input) => ({
+    ...draft, ratings: input.ratings, version: draft.version + 1,
+    guided_cursor: draft.guided_cursor + 1, guided_question_ids: foundation.map(q => q.id),
+  }));
+  fixtures.save.mockImplementation(async (draft: RideDraft) => ({ ...draft, version: draft.version + 1 }));
+  fixtures.finalize.mockImplementation(async (draft: RideDraft) => ({
+    ...draft, status: "completed", session_id: "saved-phase-4",
+  }));
+  mount();
+  fireEvent.change(screen.getByLabelText("Phase worked on this ride"), { target: { value: "four" } });
+  fireEvent.click(screen.getByRole("button", { name: "Start or resume voice scoring" }));
+  expect(await screen.findByText("Question 1 of 8")).toBeVisible();
+  expect(fixtures.open).toHaveBeenCalledWith("facility", "horse", "four", expect.any(String));
+
+  fireEvent.click(screen.getByRole("button", { name: "Record −2.5" }));
+  expect(await screen.findByText("Question 2 of 8")).toBeVisible();
+  const input = screen.getByRole("textbox", { name: "Type a message" });
+  fireEvent.change(input, { target: { value: "1.25" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  expect(fixtures.confirm).toHaveBeenCalledTimes(1);
+  fireEvent.change(input, { target: { value: "+1.5" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  expect(await screen.findByText("Question 3 of 8")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Skip question" }));
+  expect(await screen.findByText("Question 4 of 8")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Record zero" }));
+  expect(await screen.findByText("Question 5 of 8")).toBeVisible();
+  expect(fixtures.confirm.mock.calls.map(([, proposal]) => [proposal.questionId, proposal.score]))
+    .toEqual([[foundation[0].id, -2.5], [foundation[1].id, 1.5], [foundation[2].id, null], [foundation[3].id, 0]]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Review ride" }));
+  expect(fixtures.finalize).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Save ride" }));
+  await waitFor(() => expect(fixtures.finalize).toHaveBeenCalledWith(
+    expect.objectContaining({ phase_id: "four", version: 6, ratings: expect.arrayContaining([expect.objectContaining({ question_id: foundation[3].id, score: 0 })]) }), expect.any(String), "finalize",
+  ));
 });

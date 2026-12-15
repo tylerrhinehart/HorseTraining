@@ -1,3 +1,4 @@
+import { isSkipAnswer, parseWrittenRideScore } from "../_shared/rideAnswer.ts";
 import type { ScoreChoice } from "./jev.ts";
 import { parseTemperamentChoice } from "../_shared/temperamentChoice.ts";
 const MAX_AUDIO = 512 * 1024;
@@ -108,7 +109,8 @@ export function createHandler(deps: Dependencies) {
       const confirmation = form.get("confirmation_audio");
       const temperament = form.get("temperament_audio");
       const choosingTemperament = temperament !== null;
-      const audio = choosingTemperament ? temperament : form.get("audio") ?? confirmation;
+      const phase4Audio = form.get("phase4_audio");
+      const audio = choosingTemperament ? temperament : form.get("audio") ?? phase4Audio ?? confirmation;
       const answer = form.get("answer");
       if ([...form.keys()].length !== (choosingTemperament ? 4 : 5) || typeof draft !== "string" || !UUID.test(draft) ||
           typeof turn !== "string" || !UUID.test(turn) || !Number.isSafeInteger(version) || version < 1 ||
@@ -140,6 +142,8 @@ export function createHandler(deps: Dependencies) {
       if (transcript.length > MAX_ANSWER) return respond(422, { error: "Use a single short scoring answer." });
       const decision = choosingTemperament ? { command: parseTemperamentChoice(transcript) ?? "needs_clarification" } : confirmation !== null
         ? { command: confirmationCommand(transcript) }
+        : phase4Audio !== null
+        ? { score: parseWrittenRideScore(transcript, true), skipped: isSkipAnswer(transcript) }
         : { choice: await deps.interpret(transcript, signal) };
       if (!await authorize(false)) return respond(409, { error: "The active question changed. Reload the saved draft." });
       return respond(200, { ...(scoreBinding ?? binding), transcript, ...decision });

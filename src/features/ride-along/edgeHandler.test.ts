@@ -8,8 +8,8 @@ const id = "00000000-0000-4000-8000-000000000001";
 const origin = "https://sample.test";
 function post({
   bearer = "Bearer sample", format = "audio/webm", bytes = [0x1a, 0x45, 0xdf, 0xa3, ...Array(12).fill(0)],
-  requestOrigin = origin, answer, both = false, confirmation = false, temperament = false,
-}: { bearer?: string; format?: string; bytes?: number[]; requestOrigin?: string; answer?: string; both?: boolean; confirmation?: boolean; temperament?: boolean } = {}) {
+  requestOrigin = origin, answer, both = false, confirmation = false, temperament = false, phase4 = false,
+}: { bearer?: string; format?: string; bytes?: number[]; requestOrigin?: string; answer?: string; both?: boolean; confirmation?: boolean; temperament?: boolean; phase4?: boolean } = {}) {
   const form = new FormData();
   form.set("draft_id", id);
   form.set("turn_id", id);
@@ -17,7 +17,7 @@ function post({
   form.set("version", "1");
   if (answer !== undefined) form.set("answer", answer);
   if (answer === undefined || both) {
-    const field = temperament ? "temperament_audio" : confirmation ? "confirmation_audio" : "audio";
+    const field = temperament ? "temperament_audio" : confirmation ? "confirmation_audio" : phase4 ? "phase4_audio" : "audio";
     form.set(field, new Blob([Uint8Array.from(bytes)], { type: format }), "test");
   }
   return new Request("https://edge.test", { method: "POST", headers: { authorization: bearer, origin: requestOrigin }, body: form });
@@ -34,6 +34,26 @@ function deps(overrides?: Partial<Dependencies>) {
   };
 }
 describe("transcribe-ride-turn", () => {
+  it.each([["Minus one and a half.", -1.5, false], ["Zero.", 0, false], ["Skip this question.", null, true],
+    ["1.25", null, false], ["3.5", null, false], ["Skip but give it one", null, false]] as const)(
+    "interprets Phase 4 audio %s without rounding or using the Phase 1 classifier", async (transcript, score, skipped) => {
+      const implementation = deps({ transcribe: vi.fn(async () => transcript) });
+      const response = await createHandler(implementation)(post({ phase4: true }));
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ question_id: id, score, skipped });
+      expect(implementation.authorize).toHaveBeenCalledTimes(2);
+      expect(implementation.interpret).not.toHaveBeenCalled();
+    },
+  );
+
+  it("drops a Phase 4 skip result after a newer turn wins", async () => {
+    const implementation = deps({ transcribe: async () => "Skip", authorize: vi.fn()
+      .mockResolvedValueOnce(true).mockResolvedValueOnce(false) });
+    const response = await createHandler(implementation)(post({ phase4: true }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).not.toHaveProperty("skipped");
+  });
+
   it.each([["Now.", "now"], ["No, thanks.", "later"], ["Maybe, yes or no", "needs_clarification"]])(
     "interprets a spoken Temperament choice %s without Jev or a scoring turn", async (transcript, command) => {
       const implementation = deps({ transcribe: vi.fn(async () => transcript) });

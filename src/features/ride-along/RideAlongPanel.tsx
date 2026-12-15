@@ -1,3 +1,4 @@
+import { isSkipAnswer, PHASE_4_SCORES } from "../../../supabase/functions/_shared/rideAnswer";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 import { isRideSummaryPrompt, RIDE_READBACK_TEXT, rideQuestionPrompt } from "../../../supabase/functions/_shared/ridePrompts";
 import { parseTemperamentChoice, type TemperamentChoice } from "../../../supabase/functions/_shared/temperamentChoice";
@@ -13,6 +14,8 @@ import "./rideAlong.css";
 const MAX_ANSWER = 200;
 const SCORE_OPTIONS = [-3, -2, -1, 0, 1, 2, 3];
 const SCORE_NAMES = ["minus three", "minus two", "minus one", "zero", "plus one", "plus two", "plus three"];
+const PHASE_4_COMPLETE = "Your ride is ready to review.";
+const INVALID_PHASE_4_SCORE = "Give me one score from −3 to +3 in half-point steps, or say skip.";
 const INVALID_SCORE = "Give me one score, like 3, −1, or 0.";
 const SAVE_RETRY = "I couldn't verify that save. Retry the save or review and reload the draft.";
 const BIND_RETRY = "I couldn't prepare this question. Try again or reload the saved draft.";
@@ -21,6 +24,8 @@ const formatScore = (score: number) => score > 0 ? `+${score}` : String(score).r
 interface Props {
   draft: RideDraft;
   horseName: string;
+  phaseName: string;
+  phase4?: boolean;
   questions: Question[];
   open: boolean;
   disabled: boolean;
@@ -44,7 +49,7 @@ interface TurnResources {
   binding?: { context: string; result: Promise<TurnBinding> };
 }
 
-export default function RideAlongPanel({ draft, horseName, questions, open, disabled, returnFocus, onReview, onBusy, onRecord, onStartTemperament, microphone }: Props) {
+export default function RideAlongPanel({ draft, horseName, phaseName, phase4 = false, questions: sheetQuestions, open, disabled, returnFocus, onReview, onBusy, onRecord, onStartTemperament, microphone }: Props) {
   const [stage, setStage] = useState<Stage>("idle");
   const [listening, setListening] = useState(false);
   const [pendingScore, setPendingScore] = useState<VoiceScore>();
@@ -61,10 +66,12 @@ export default function RideAlongPanel({ draft, horseName, questions, open, disa
   const busyCallback = useRef(onBusy);
   busyCallback.current = onBusy;
 
+  const questions = sheetQuestions.filter(q => q.phase_id === draft.phase_id && q.facility_id === draft.facility_id);
   const sequence = draft.guided_question_ids ?? questions.filter(q => q.axis === "foundation")
     .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id)).map(q => q.id);
   const question = questions.find(q => q.id === sequence[draft.guided_cursor]);
   const offerTemperament = canOfferTemperament(draft, questions);
+  const completeText = phase4 ? PHASE_4_COMPLETE : RIDE_READBACK_TEXT.complete;
   const complete = !offerTemperament && draft.guided_cursor >= sequence.length;
   const progressLabel = questions.some(q => q.axis === "temperament" && sequence.includes(q.id)) ? "Ride questions" : "Foundation questions";
   const authoredPrompt = question && rideQuestionPrompt(question.text);
@@ -213,11 +220,11 @@ export default function RideAlongPanel({ draft, horseName, questions, open, disa
     else if (offerTemperament) void read("temperament_offer", RIDE_READBACK_TEXT.temperament_offer);
     else if (complete) {
       const generation = resources.current.generation;
-      void read("complete", RIDE_READBACK_TEXT.complete).finally(() => {
+      void read("complete", completeText, !phase4).finally(() => {
         if (isCurrent(generation)) mute();
       });
     }
-  }, [open, context, prompt, authoredPrompt, offerTemperament, complete, microphone.state, speak]);
+  }, [open, context, prompt, authoredPrompt, offerTemperament, complete, completeText, phase4, microphone.state, speak]);
 
   useEffect(() => {
     const log = logRef.current;
@@ -228,7 +235,7 @@ export default function RideAlongPanel({ draft, horseName, questions, open, disa
     changeStage("saving");
     setPendingScore(score);
     try {
-      // The draft RPC stores the rating and advances its cursor in one transaction.
+      // The draft RPC records the answer and advances its cursor in one transaction.
       // The new draft is the only signal to advance the chat.
       await onRecord(score, score.binding.turn_id);
     } catch {
@@ -256,11 +263,12 @@ export default function RideAlongPanel({ draft, horseName, questions, open, disa
         }
         return;
       }
-      const result = await interpretTurn(binding, recording, abort.signal);
+      const result = phase4 ? await interpretTurn(binding, recording, abort.signal, true) :
+        await interpretTurn(binding, recording, abort.signal);
       if (!isCurrent(generation) || abort.signal.aborted) return;
-      if (result.score === null) {
-        setFeedback({ answer: result.transcript.trim(), text: RIDE_READBACK_TEXT.clarification });
-        void read("clarification", RIDE_READBACK_TEXT.clarification);
+      if (result.score === null && !(phase4 && result.skipped)) {
+        setFeedback({ answer: result.transcript.trim(), text: phase4 ? INVALID_PHASE_4_SCORE : RIDE_READBACK_TEXT.clarification });
+        void read("clarification", phase4 ? INVALID_PHASE_4_SCORE : RIDE_READBACK_TEXT.clarification, !phase4);
       } else if (question) {
         stopVoice();
         void writeScore({ questionId: question.id, score: result.score, binding });
@@ -311,7 +319,7 @@ export default function RideAlongPanel({ draft, horseName, questions, open, disa
     }
   }
 
-  async function enterScore(score: number) {
+  async function enterScore(score: number | null) {
     const turn = resources.current;
     if (!open || disabled || !question || document.hidden || turn.stage === "saving" || turn.stage === "retry") return;
     stopVoice();
@@ -378,12 +386,12 @@ export default function RideAlongPanel({ draft, horseName, questions, open, disa
       }
       return;
     }
-    const score = answer.length <= MAX_ANSWER ? parseWrittenRideScore(text) : null;
-    if (score !== null) void enterScore(score);
+    const score = answer.length <= MAX_ANSWER ? parseWrittenRideScore(text, phase4) : null;
+    if (score !== null || (phase4 && answer.length <= MAX_ANSWER && isSkipAnswer(text))) void enterScore(score);
     else {
       stopVoice();
       setAnswer("");
-      setFeedback({ answer: text.slice(0, MAX_ANSWER), text: INVALID_SCORE });
+      setFeedback({ answer: text.slice(0, MAX_ANSWER), text: phase4 ? INVALID_PHASE_4_SCORE : INVALID_SCORE });
     }
   }
 
@@ -417,10 +425,10 @@ export default function RideAlongPanel({ draft, horseName, questions, open, disa
         <aside className="ride-chat-rail" aria-label="Ride progress">
           <p className="ride-chat-eyebrow">Training ride</p>
           <h2>{horseName}</h2>
-          <p>Foundation · Phase 1</p>
+          <p>Foundation · {phaseName}</p>
           <div className="ride-chat-progress">
-            <div><span>{progressLabel}</span><b>{draft.guided_cursor} of {sequence.length} scored</b></div>
-            <div className="ride-chat-progress-track" role="progressbar" aria-label={`${progressLabel} scored`}
+            <div><span>{progressLabel}</span><b>{draft.guided_cursor} of {sequence.length} {phase4 ? "reviewed" : "scored"}</b></div>
+            <div className="ride-chat-progress-track" role="progressbar" aria-label={`${progressLabel} ${phase4 ? "reviewed" : "scored"}`}
               aria-valuemin={0} aria-valuemax={Math.max(1, sequence.length)} aria-valuenow={draft.guided_cursor}>
               <span style={{ width: `${sequence.length ? draft.guided_cursor * 100 / sequence.length : 0}%` }} />
             </div>
@@ -431,10 +439,12 @@ export default function RideAlongPanel({ draft, horseName, questions, open, disa
               const rating = draft.ratings.find(candidate => candidate.question_id === id);
               const current = index === draft.guided_cursor;
               const recorded = index < draft.guided_cursor && rating;
-              return <li key={id} data-state={current ? "current" : recorded ? "done" : "upcoming"} aria-current={current ? "step" : undefined}>
+              const skipped = phase4 && index < draft.guided_cursor && !rating;
+              return <li key={id} data-state={current ? "current" : recorded || skipped ? "done" : "upcoming"} aria-current={current ? "step" : undefined}>
                 <span className="ride-chat-item-mark" aria-hidden="true">{recorded ? "✓" : current ? "•" : "·"}</span>
                 <span className="ride-chat-item-label">{item?.text ?? "Ride question"}</span>
                 {recorded && <span className="ride-chat-item-score">{formatScore(rating.score)}</span>}
+                {skipped && <span className="ride-chat-item-score">Skipped</span>}
               </li>;
             })}
           </ol>
@@ -446,7 +456,7 @@ export default function RideAlongPanel({ draft, horseName, questions, open, disa
               <ChatAvatar large />
               <div>
                 <h2 ref={headingRef} id={titleId} tabIndex={-1}>Ride-along scorer</h2>
-                <p>{horseName} · Foundation Phase 1</p>
+                <p>{horseName} · Foundation {phaseName}</p>
               </div>
             </div>
             <div className="ride-chat-header-actions">
@@ -458,14 +468,16 @@ export default function RideAlongPanel({ draft, horseName, questions, open, disa
 
           <div className="ride-chat-feed" ref={logRef} role="log" aria-label="Scoring conversation" aria-live="polite" tabIndex={0}>
             <div className="ride-chat-messages">
-              <ScorerBubble>I’ll ask one question at a time. Say, type, or tap a score.</ScorerBubble>
+              <ScorerBubble>{phase4
+                ? "I’ll ask one question at a time. Say, type, or tap a score. You can also skip a question."
+                : "I’ll ask one question at a time. Say, type, or tap a score."}</ScorerBubble>
               {sequence.slice(0, draft.guided_cursor).map(id => {
                 const previous = questions.find(item => item.id === id);
                 const rating = draft.ratings.find(item => item.question_id === id);
-                if (!previous || !rating) return null;
+                if (!previous || (!rating && !phase4)) return null;
                 return <div key={id} className="ride-chat-history">
                   <ScorerBubble>{rideQuestionPrompt(previous.text) ?? previous.text}</ScorerBubble>
-                  <UserBubble text={formatScore(rating.score)} score receipt="✓ Recorded" />
+                  <UserBubble text={rating ? formatScore(rating.score) : "Skipped"} score={!!rating} receipt={rating ? "✓ Recorded" : undefined} />
                 </div>;
               })}
               {question && <div className="ride-chat-turn">
@@ -478,13 +490,15 @@ export default function RideAlongPanel({ draft, horseName, questions, open, disa
                   <div className="ride-chat-score-area">
                     <p>Choose a score</p>
                     <div className="ride-chat-score-options" role="group" aria-label="Choose a score">
-                      {SCORE_OPTIONS.map((score, index) => <button key={score} type="button" className="ride-chat-score"
-                        data-tone={score < 0 ? "negative" : score > 0 ? "positive" : "neutral"} aria-label={`Record ${SCORE_NAMES[index]}`}
+                      {(phase4 ? PHASE_4_SCORES : SCORE_OPTIONS).map(score => <button key={score} type="button" className="ride-chat-score"
+                        data-tone={score < 0 ? "negative" : score > 0 ? "positive" : "neutral"} aria-label={`Record ${phase4 && !Number.isInteger(score) ? formatScore(score) : SCORE_NAMES[SCORE_OPTIONS.indexOf(score)]}`}
                         disabled={!canReply} onClick={() => {
                           logRef.current?.focus({ preventScroll: true });
                           void enterScore(score);
                         }}>{formatScore(score)}</button>)}
                     </div>
+                    {phase4 && <button type="button" className="ride-chat-review ride-chat-skip"
+                      disabled={!canReply} onClick={() => void enterScore(null)}>Skip question</button>}
                     {question.axis === "temperament" && <div className="ride-chat-score-anchors">
                       <span>−3 {question.low_label}</span><span>+3 {question.high_label}</span>
                     </div>}
@@ -509,7 +523,7 @@ export default function RideAlongPanel({ draft, horseName, questions, open, disa
                   </div>
                 </article>
               </div>}
-              {pendingScore && <UserBubble text={formatScore(pendingScore.score)} score receipt={saving ? "Saving…" : "Save pending"} />}
+              {pendingScore && <UserBubble text={pendingScore.score === null ? "Skipped" : formatScore(pendingScore.score)} score={pendingScore.score !== null} receipt={saving ? "Saving…" : "Save pending"} />}
               {saving && !pendingScore && <ScorerBubble>{offerTemperament ? "Starting Temperament…" : "Saving score…"}</ScorerBubble>}
               {feedback?.answer && <UserBubble text={feedback.answer} />}
               {feedback && <ScorerBubble>{feedback.text}</ScorerBubble>}
@@ -519,7 +533,7 @@ export default function RideAlongPanel({ draft, horseName, questions, open, disa
                 </button>
               </div>}
               {stage === "thinking" && <ScorerBubble>Checking your reply…</ScorerBubble>}
-              {complete && <ScorerBubble>{RIDE_READBACK_TEXT.complete}</ScorerBubble>}
+              {complete && <ScorerBubble>{completeText}</ScorerBubble>}
               {!complete && !question && !offerTemperament && <ScorerBubble>This question is unavailable. You can still review the ride.</ScorerBubble>}
             </div>
           </div>

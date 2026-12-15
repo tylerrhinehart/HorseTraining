@@ -1,3 +1,4 @@
+import { isPhase4Score } from "../../supabase/functions/_shared/rideAnswer";
 import useUnsavedChanges from "../hooks/useUnsavedChanges";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, Link } from "react-router-dom";
@@ -64,7 +65,6 @@ export default function SessionNew() {
 
   const horse = useQuery(id ? qk.horse(id) : null, () => getHorse(id!));
   const phases = useQuery(qk.phases(), () => listPhases());
-  const voicePhase = phases.data?.find(isRideAlongPhase);
   const isPerformance = !!horse.data && horse.data.training_type !== "foundation";
   const sessions = useQuery(id && isPerformance ? qk.sessions(id) : null, () => listSessionsForHorse(id!));
   const history = useMemo(() => sessions.data && lastWorkedByDiscipline(sessions.data), [sessions.data]);
@@ -88,9 +88,15 @@ export default function SessionNew() {
   useEffect(() => () => microphone.stop(), [id, facility?.id, user?.id, microphone.stop]);
   const rideDay = occurredAt.slice(0, 10);
   const confirmPhase = !isPerformance && rideDay !== localDateTimeInput().slice(0, 10) && confirmedDate !== rideDay;
+  const currentPhase = phases.data?.find(phase => phase.id === phaseId);
+  const configuredVoicePhase = phases.data?.find(phase => phase.id === horse.data?.current_phase_id && isRideAlongPhase(phase));
+  const fallbackVoicePhase = phases.data?.find(phase => phase.code === "phase_1" && isRideAlongPhase(phase)) ??
+    phases.data?.find(isRideAlongPhase);
+  const preferredVoicePhase = configuredVoicePhase ?? fallbackVoicePhase;
+  const voicePhase = currentPhase && isRideAlongPhase(currentPhase) ? currentPhase : preferredVoicePhase;
   const voiceEnabled = facility?.voice_enabled === true;
   const voiceEligible = voiceEnabled && horse.data?.status === "in_training" && !isPerformance &&
-    phaseId === voicePhase?.id && !confirmPhase;
+    !!currentPhase && isRideAlongPhase(currentPhase) && !confirmPhase;
   useEffect(() => {
     if (!voiceEligible) microphone.stop();
   }, [voiceEligible, microphone.stop]);
@@ -137,13 +143,13 @@ export default function SessionNew() {
     if (horse.loading || !phases.data) return;
     if (!horse.data) return;
     const programPhases = phases.data.filter((phase) => phase.program === horse.data!.training_type).sort((a, b) => a.position - b.position);
-    if (wantsVoice && facility?.voice_enabled && horse.data.training_type === "foundation" && voicePhase) {
-      setPhaseId(voicePhase.id);
+    if (wantsVoice && facility?.voice_enabled && horse.data.training_type === "foundation" && preferredVoicePhase) {
+      setPhaseId(preferredVoicePhase.id);
       return;
     }
     const current = programPhases.find((phase) => phase.id === horse.data!.current_phase_id);
     setPhaseId(current?.id ?? programPhases[0]?.id ?? "");
-  }, [horse.data, horse.loading, phases.data, phaseId, wantsVoice, facility?.voice_enabled, voicePhase]);
+  }, [horse.data, horse.loading, phases.data, phaseId, wantsVoice, facility?.voice_enabled, preferredVoicePhase]);
 
   const questions = useQuery(
     phaseId ? qk.questions(phaseId) : null,
@@ -169,7 +175,6 @@ export default function SessionNew() {
   );
   const { dialog: unsavedDialog, allowLeave, navigationBlocked } = useUnsavedChanges((voiceDraft ? !!voiceChanged : dirty) && !saving);
 
-  const currentPhase = phases.data?.find((p) => p.id === phaseId) ?? null;
   function choosePhase(next: string) {
     if (voiceDraft || actionLock.current) return;
     if (next !== phaseId) {
@@ -194,7 +199,8 @@ export default function SessionNew() {
   const setComment = (qid: string, comment: string) =>
     setDrafts((d) => ({ ...d, [qid]: { ...d[qid], comment } }));
 
-  const hasVoiceQuestions = questions.data?.some(question => question.phase_id === phaseId && question.axis === "foundation") === true;
+  const hasVoiceQuestions = questions.data?.some(question => question.phase_id === phaseId &&
+    question.facility_id === facility?.id && question.axis === "foundation") === true;
   const voiceStartBlocked = hasManualEdits || saving || draftOperation;
   const canStartVoice = voiceEligible && hasVoiceQuestions && !questions.error && !voiceStartBlocked;
 
@@ -290,11 +296,11 @@ export default function SessionNew() {
   }
 
   useEffect(() => {
-    if (!wantsVoice || !canStartVoice || navigationBlocked || voiceDraft || actionLock.current || autoOpenedEntry.current === entryKey) return;
+    if (!wantsVoice || phaseId !== preferredVoicePhase?.id || !canStartVoice || navigationBlocked || voiceDraft || actionLock.current || autoOpenedEntry.current === entryKey) return;
     // A failed open or a return to review should stay put until the trainer acts.
     autoOpenedEntry.current = entryKey;
     void beginVoice();
-  }, [beginVoice, canStartVoice, entryKey, navigationBlocked, voiceDraft, wantsVoice]);
+  }, [beginVoice, canStartVoice, entryKey, navigationBlocked, phaseId, preferredVoicePhase?.id, voiceDraft, wantsVoice]);
 
   async function persist(d: RideDraft, key: string, input: SessionInput, request: string = crypto.randomUUID()) {
     const operation = pending.current?.key === key ? pending.current : { key, request, input };
@@ -310,18 +316,21 @@ export default function SessionNew() {
   }
 
   async function recordVoiceScore(proposal: VoiceScore, request: string) {
-    const question = questions.data?.find(q => q.id === proposal.questionId && q.phase_id === phaseId &&
+    const question = questions.data?.find(q => q.id === proposal.questionId && q.phase_id === phaseId && q.facility_id === facility?.id &&
       (q.axis === "foundation" || q.axis === "temperament"));
-    if (!voiceDraft || !voiceEligible || !question || !Number.isInteger(proposal.score) || Math.abs(proposal.score) > 3)
+    const phase4 = currentPhase?.code === "phase_4";
+    const validScore = phase4 ? proposal.score === null || isPhase4Score(proposal.score) :
+      proposal.score !== null && Number.isInteger(proposal.score) && Math.abs(proposal.score) <= 3;
+    if (!voiceDraft || !voiceEligible || !question || !validScore)
       throw new Error("This score no longer matches the ride sheet.");
-    const next = { ...drafts, [question.id]: { ...drafts[question.id], score: proposal.score } };
+    const next = { ...drafts, [question.id]: { ...drafts[question.id], score: proposal.score ?? undefined } };
     const key = "voice:" + request;
     if (proposal.binding.draft_id !== voiceDraft.id || proposal.binding.question_id !== question.id || proposal.binding.version !== voiceDraft.version)
       throw new Error("The active question changed. Reload the saved draft.");
     const operation = pending.current?.key === key ? pending.current : { key, request, input: payload(next) };
     if (pending.current && pending.current.key !== key) throw new Error("Resolve the pending save first.");
     pending.current = operation;
-    const saved = await draftAction(() => confirmGuidedScore(voiceDraft, proposal, operation.input!));
+    const saved = await draftAction(() => confirmGuidedScore(voiceDraft, proposal, operation.input!, phase4));
     pending.current = undefined;
     restore(saved);
   }
@@ -482,8 +491,8 @@ export default function SessionNew() {
       {(voiceEnabled || wantsVoice) && !voiceDraft && (
         <section className="space-y-2" aria-label="Ride-along scoring">
           {!voiceEnabled ? <p>Ask your platform administrator to enable voice for this facility.</p>
-            : isPerformance ? <p>Voice scoring is available for Foundation Phase 1 rides. Use the manual score sheet for this horse’s program.</p>
-            : !voicePhase ? <p>The Foundation Phase 1 score sheet is missing from this facility.</p>
+            : isPerformance ? <p>Voice scoring is available for Foundation Phase 1 and Phase 4 rides. Use the manual score sheet for this horse’s program.</p>
+            : !voicePhase ? <p>This facility is missing a Foundation score sheet that supports voice.</p>
             : <>
               {voiceEligible ? (
                 <button type="button" className="btn btn-primary"
@@ -493,23 +502,23 @@ export default function SessionNew() {
                 </button>
               ) : (
                 <button type="button" className="btn btn-primary" disabled={voiceStartBlocked}
-                  onClick={() => choosePhase(voicePhase.id)}>Set up Phase 1 voice scoring</button>
+                  onClick={() => choosePhase(voicePhase.id)}>Set up {voicePhase.name} voice scoring</button>
               )}
               {hasManualEdits && <p className="muted">Start the scorer from a new ride before changing the date or entering scores or notes. Finish this ride manually to keep your edits.</p>}
               {voiceEligible && !hasVoiceQuestions && !questions.error &&
-                <p role="status">{questions.loading ? "Loading Phase 1 questions…" : "This score sheet has no Foundation questions."}</p>}
+                <p role="status">{questions.loading ? `Loading ${currentPhase?.name} questions…` : "This score sheet has no Foundation questions."}</p>}
               {voiceEligible && questions.error && <ErrorState error={questions.error} onRetry={questions.refresh} />}
               {voiceStartError && <p className="alert-error" role="alert">{voiceStartError}</p>}
             </>}
         </section>
       )}
       {voiceDraft && <section className="space-y-2">
-        {voiceEligible && <>
+        {voiceEligible && currentPhase && <>
           <button type="button" className="btn btn-primary" disabled={draftOperation || saving}
             onClick={() => { microphone.start(); setChatOpen(true); }}>
             {canOfferTemperament(voiceDraft, questions.data ?? []) ? "Return to score Temperament" : "Back to conversation"}
           </button>
-          <RideAlongPanel key={`${voiceDraft.id}:${voicePanelRevision}`} draft={voiceDraft} horseName={horse.data.name}
+          <RideAlongPanel key={`${voiceDraft.id}:${voicePanelRevision}`} draft={voiceDraft} horseName={horse.data.name} phaseName={currentPhase.name} phase4={currentPhase.code === "phase_4"}
             questions={questions.data ?? []} open={chatOpen && !navigationBlocked} microphone={microphone}
             disabled={draftOperation || saving || !hasVoiceQuestions || !!questions.error}
             returnFocus={reviewHeading} onReview={() => setChatOpen(false)} onBusy={setVoiceBusy} onRecord={recordVoiceScore}
